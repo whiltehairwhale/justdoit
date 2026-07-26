@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>시뮬레이션_서보모터 - 교차로 지퍼합류 알고리즘</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --panel-bg: #1e293b;
+            --panel-border: #334155;
+            --primary: #3b82f6;
+            --primary-hover: #2563eb;
+            --accent-green: #10b981;
+            --accent-red: #ef4444;
+            --accent-yellow: #f59e0b;
+            --text-main: #f8fafc;
+            --text-sub: #94a3b8;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            padding: 16px;
+        }
+
+        .canvas-wrapper {
+            position: relative;
+            width: 100%;
+            height: 480px;
+            background-color: #0b1120;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid var(--panel-border);
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .code-container {
+            background-color: #090d16;
+            border: 1px solid var(--panel-border);
+            border-radius: 10px;
+            padding: 12px;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.85rem;
+            color: #a7f3d0;
+            line-height: 1.6;
+        }
+
+        .code-line {
+            padding: 3px 6px;
+            border-radius: 4px;
+            transition: all 0.2s;
+        }
+
+        .code-line.highlight {
+            background-color: rgba(59, 130, 246, 0.35);
+            color: #ffffff;
+            font-weight: bold;
+            border-left: 4px solid var(--primary);
+        }
+
+        .step-item {
+            background-color: rgba(15, 23, 42, 0.6);
+            border: 1px solid var(--panel-border);
+            padding: 10px 14px;
+            border-radius: 10px;
+            font-size: 0.88rem;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            transition: all 0.3s ease;
+        }
+
+        .step-item.active {
+            background-color: rgba(59, 130, 246, 0.2);
+            border-color: var(--primary);
+            color: #ffffff;
+            font-weight: 700;
+            transform: translateX(4px);
+        }
+
+        .step-num {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background-color: #334155;
+            color: #94a3b8;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.8rem;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+
+        .step-item.active .step-num {
+            background-color: var(--primary);
+            color: #ffffff;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Header Section -->
+    <header class="bg-slate-800/80 border border-slate-700 p-4 rounded-2xl mb-4 flex justify-between items-center flex-wrap gap-4 shadow-lg">
+        <div class="flex items-center gap-3">
+            <span class="text-3xl">⚙️</span>
+            <div>
+                <h1 class="text-xl font-extrabold text-white tracking-tight">시뮬레이션_서보모터</h1>
+                <p class="text-xs text-slate-400">고등학교 기술·가정 / 지식재산일반 : 1:1 교대 지퍼합류 시뮬레이터 (차량 간섭 방지 반시계 회전)</p>
+            </div>
+        </div>
+        <div class="bg-blue-500/20 text-blue-400 border border-blue-500/40 px-3 py-1 rounded-full text-xs font-semibold">
+            1:1 교대 지퍼합류 (Main 1 : Merge 1)
+        </div>
+    </header>
+
+    <!-- Main Content Container -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
+        
+        <!-- Left Side: Canvas & Real-time Monitors (7 cols) -->
+        <div class="lg:col-span-7 flex flex-col gap-3 bg-slate-800/60 border border-slate-700 p-4 rounded-2xl shadow-md">
+            
+            <div class="flex justify-between items-center bg-slate-900/80 p-3 rounded-xl border border-slate-700">
+                <div class="flex items-center gap-2 text-sm font-bold text-white">
+                    <span>🚦</span>
+                    <span>교차로 서보모터 동작 시뮬레이션</span>
+                </div>
+                <div class="flex items-center gap-2 bg-slate-800 px-3 py-1 rounded-lg border border-slate-700 text-xs font-semibold">
+                    <span id="system-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]"></span>
+                    <span id="system-status-text">대기 상태 (합류구간 차단중)</span>
+                </div>
+            </div>
+
+            <!-- Canvas Viewport -->
+            <div class="canvas-wrapper" id="canvas-container">
+                <canvas id="simCanvas"></canvas>
+            </div>
+
+            <!-- Hardware Monitors -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="bg-slate-900/80 border border-slate-700 rounded-xl p-3 flex flex-col gap-1">
+                    <span class="text-xs text-slate-400 font-semibold">📡 초음파 센서 상태</span>
+                    <span class="text-base font-bold text-blue-400" id="sensor-dist-val">대기 중 (차량 없음)</span>
+                </div>
+                <div class="bg-slate-900/80 border border-slate-700 rounded-xl p-3 flex flex-col gap-1">
+                    <span class="text-xs text-slate-400 font-semibold">🦾 서보모터 각도 & 회전방향</span>
+                    <span class="text-base font-bold text-amber-400" id="servo-angle-val">0° (합류구간 차단)</span>
+                </div>
+                <div class="bg-slate-900/80 border border-slate-700 rounded-xl p-3 flex flex-col gap-1">
+                    <span class="text-xs text-slate-400 font-semibold">🚗 지퍼합류 통과 완료</span>
+                    <span class="text-base font-bold text-emerald-400" id="merged-count-val">0 대</span>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Right Side: Controls, Algorithm Steps & Embedded Code (5 cols) -->
+        <div class="lg:col-span-5 flex flex-col gap-4">
+            
+            <!-- Controls Panel -->
+            <div class="bg-slate-800/60 border border-slate-700 p-4 rounded-2xl shadow-md flex flex-col gap-3">
+                <h2 class="text-sm font-bold text-slate-200 border-b border-slate-700 pb-2 flex justify-between items-center">
+                    <span>🕹️ 시뮬레이션 제어</span>
+                    <span class="text-xs font-normal text-slate-400">여러 번 클릭하여 대기 줄 만들기</span>
+                </h2>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <button class="col-span-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold py-3 px-4 rounded-xl shadow transition flex items-center justify-center gap-2 text-sm active:scale-95" onclick="triggerMergingCar()">
+                        <span>🚗 합류 도로에 차 도착시키기 (연속 클릭 가능)</span>
+                    </button>
+                    <button class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-xl shadow transition text-xs" id="btn-toggle-auto" onclick="toggleAutoSim()">
+                        ▶ 본류 흐름 시작
+                    </button>
+                    <button class="bg-slate-600 hover:bg-slate-700 text-white font-bold py-2.5 px-3 rounded-xl shadow transition text-xs" onclick="resetSim()">
+                        🔄 처음 상태로 초기화
+                    </button>
+                </div>
+            </div>
+
+            <!-- Step Tracker -->
+            <div class="bg-slate-800/60 border border-slate-700 p-4 rounded-2xl shadow-md flex flex-col gap-2">
+                <h2 class="text-sm font-bold text-slate-200 border-b border-slate-700 pb-2 flex justify-between items-center">
+                    <span>🧠 알고리즘 실행 단계</span>
+                    <span id="current-step-badge" class="bg-blue-500/20 text-blue-400 border border-blue-500/30 px-2 py-0.5 rounded text-xs">1단계 진행 중</span>
+                </h2>
+
+                <div class="flex flex-col gap-2 mt-1">
+                    <div class="step-item active" id="step-1">
+                        <div class="step-num">1</div>
+                        <div>[초기] 차단바 <strong>0° (합류 차단)</strong>, 본류 차 연속 통행</div>
+                    </div>
+                    <div class="step-item" id="step-2">
+                        <div class="step-num">2</div>
+                        <div>[감지] 합류 차 차단바 앞 도착 ➔ 초음파 센서 감지</div>
+                    </div>
+                    <div class="step-item" id="step-3">
+                        <div class="step-num">3</div>
+                        <div>[차단] 서보모터 <strong>1초간 반시계 90° 회전 🔄</strong> (본류 차단)</div>
+                    </div>
+                    <div class="step-item" id="step-4">
+                        <div class="step-num">4</div>
+                        <div>[합류] <strong>합류 차 1대</strong> 본류 도로 진입</div>
+                    </div>
+                    <div class="step-item" id="step-5">
+                        <div class="step-num">5</div>
+                        <div>[교대] 차단바 <strong>0° 복귀 ➔ 본류 차 1대 교대 통과 ➔ 반복</strong></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Embedded Code Display -->
+            <div class="bg-slate-800/60 border border-slate-700 p-4 rounded-2xl shadow-md flex flex-col gap-2">
+                <h2 class="text-sm font-bold text-slate-200 border-b border-slate-700 pb-2">
+                    <span>💻 1:1 교대 지퍼합류 임베디드 제어 코드</span>
+                </h2>
+                <div class="code-container">
+                    <div class="code-line" id="code-line-1">void loop() {</div>
+                    <div class="code-line" id="code-line-2">&nbsp;&nbsp;bool detected = checkUltrasonic(); // 합류 대기차 감지</div>
+                    <div class="code-line" id="code-line-3">&nbsp;&nbsp;if (detected) {</div>
+                    <div class="code-line" id="code-line-4">&nbsp;&nbsp;&nbsp;&nbsp;servo.write(90);       // 1초 반시계 회전 (본류 차단)</div>
+                    <div class="code-line" id="code-line-5">&nbsp;&nbsp;&nbsp;&nbsp;passOneMergingCar();   // 합류 차 1대 진입</div>
+                    <div class="code-line" id="code-line-6">&nbsp;&nbsp;&nbsp;&nbsp;servo.write(0);        // 1초 원위치 복귀 (합류 차단)</div>
+                    <div class="code-line" id="code-line-7">&nbsp;&nbsp;&nbsp;&nbsp;passOneMainCar();      // 본류 차 1대 교대 통과 (1:1 지퍼)</div>
+                    <div class="code-line" id="code-line-8">&nbsp;&nbsp;} else { servo.write(0); } // 차 없으면 본류 계속 통행</div>
+                    <div class="code-line" id="code-line-9">}</div>
+                </div>
+            </div>
+
+        </div>
+
+    </div>
+
+    <script>
+        // Canvas Setup
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        const canvasContainer = document.getElementById('canvas-container');
+
+        // State Flags
+        let isRunning = true;
+        let animationFrameId = null;
+
+        // Mechanics Variables
+        let servoAngle = 0; // 0°: Blocks Merging Lane, 90°: CCW Rotated to block Main Lane
+        let targetServoAngle = 0;
+        let isMergingCarWaiting = false;
+        let algorithmStep = 1;
+        let mergedCarCount = 0;
+        let mainCarSpawnTimer = 0;
+
+        // Zipper 1:1 Alternating State Machine
+        // Phases: 'IDLE', 'BLOCKING_MAIN', 'MERGING_ONE', 'RETURNING_BARRIER', 'ALLOWING_MAIN'
+        let zipperPhase = 'IDLE'; 
+        let targetMainCar = null; // Specific main car allowed to pass during ALLOWING_MAIN phase
+        let targetMergingCar = null; // Specific merging car allowed to pass during MERGING_ONE phase
+
+        // Cars Arrays
+        let mainCars = [];
+        let mergingCars = [];
+
+        function resizeCanvas() {
+            canvas.width = canvasContainer.clientWidth;
+            canvas.height = canvasContainer.clientHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Populate Main Road with continuous initial cars
+        function initMainCars() {
+            mainCars = [];
+            const mainY = canvas.height * 0.42;
+            const colors = ['#3b82f6', '#06b6d4', '#6366f1', '#8b5cf6', '#0284c7'];
+            
+            let startX = 60;
+            while (startX < canvas.width + 60) {
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                mainCars.push(new Car(startX, mainY, 2.2, 'main', color));
+                startX += 75;
+            }
+        }
+
+        // Car Class
+        class Car {
+            constructor(x, y, speed, type, color) {
+                this.x = x;
+                this.y = y;
+                this.speed = speed;
+                this.type = type; // 'main' or 'merge'
+                this.color = color;
+                this.width = 44;
+                this.height = 24;
+                this.stopped = false;
+                this.state = 'moving'; // 'moving', 'waiting', 'merging', 'passed'
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+
+                // Body Shadow
+                ctx.fillStyle = 'rgba(0,0,0,0.35)';
+                ctx.fillRect(-this.width/2 + 2, -this.height/2 + 3, this.width, this.height);
+
+                // Main Body
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.roundRect(-this.width/2, -this.height/2, this.width, this.height, 6);
+                ctx.fill();
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1.2;
+                ctx.stroke();
+
+                // Windows
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(-this.width/6, -this.height/2 + 3, this.width/3, this.height - 6);
+
+                // Headlights
+                ctx.fillStyle = '#fef08a';
+                ctx.fillRect(this.width/2 - 3, -this.height/2 + 3, 3, 4);
+                ctx.fillRect(this.width/2 - 3, this.height/2 - 7, 3, 4);
+
+                // Brake lights if stopped
+                if (this.stopped) {
+                    ctx.fillStyle = '#ef4444';
+                    ctx.fillRect(-this.width/2, -this.height/2 + 3, 3, 4);
+                    ctx.fillRect(-this.width/2, this.height/2 - 7, 3, 4);
+                }
+
+                // Highlight label if this main car is currently taking its turn to pass
+                if (this === targetMainCar && zipperPhase === 'ALLOWING_MAIN') {
+                    ctx.fillStyle = '#10b981';
+                    ctx.font = 'bold 10px Pretendard, sans-serif';
+                    ctx.fillText('🟢 1대 통과중', -22, -this.height/2 - 6);
+                }
+
+                // Highlight label if this merging car is currently taking its turn to pass
+                if (this === targetMergingCar && (zipperPhase === 'MERGING_ONE' || this.state === 'merging')) {
+                    ctx.fillStyle = '#f59e0b';
+                    ctx.font = 'bold 10px Pretendard, sans-serif';
+                    ctx.fillText('🟡 1대 합류중', -22, -this.height/2 - 6);
+                }
+
+                ctx.restore();
+            }
+        }
+
+        function drawRoads() {
+            const w = canvas.width;
+            const h = canvas.height;
+            const mainY = h * 0.42;
+            const roadW = 66;
+
+            // Background Terrain
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, w, h);
+
+            // Subtle Grid
+            ctx.strokeStyle = 'rgba(51, 65, 85, 0.25)';
+            ctx.lineWidth = 1;
+            for(let x=0; x<w; x+=30) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+            }
+            for(let y=0; y<h; y+=30) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+            }
+
+            // Main Road Asphalt
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(0, mainY - roadW/2, w, roadW);
+
+            // Merging Road Asphalt (Bottom Left entering Junction)
+            const mergePointX = w * 0.52;
+            const mergePointY = mainY + roadW/2;
+
+            ctx.beginPath();
+            ctx.moveTo(0, h * 0.88);
+            ctx.lineTo(80, h * 0.88);
+            ctx.lineTo(mergePointX + 40, mergePointY);
+            ctx.lineTo(mergePointX - 60, mergePointY);
+            ctx.lineTo(0, h * 0.88 - 50);
+            ctx.closePath();
+            ctx.fill();
+
+            // Dashed Center Line on Main Road
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([12, 12]);
+            ctx.beginPath();
+            ctx.moveTo(0, mainY);
+            ctx.lineTo(w, mainY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Outer Borders
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            // Top Main Edge
+            ctx.moveTo(0, mainY - roadW/2);
+            ctx.lineTo(w, mainY - roadW/2);
+            // Bottom Main Edge (before merge)
+            ctx.moveTo(0, mainY + roadW/2);
+            ctx.lineTo(mergePointX - 60, mainY + roadW/2);
+            // Bottom Main Edge (after merge)
+            ctx.moveTo(mergePointX + 40, mainY + roadW/2);
+            ctx.lineTo(w, mainY + roadW/2);
+            ctx.stroke();
+
+            // Main Road Stop Line
+            const stopLineX = mergePointX - 70;
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(stopLineX, mainY - roadW/2 + 2, 6, roadW - 4);
+
+            // Highlight Main Stop Line if barrier is active across main road
+            if (servoAngle > 30) {
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.25)';
+                ctx.fillRect(stopLineX - 40, mainY - roadW/2 + 2, 40, roadW - 4);
+
+                ctx.fillStyle = '#ef4444';
+                ctx.font = 'bold 12px Pretendard, sans-serif';
+                ctx.fillText('⛔ 정지 (본류 차단)', stopLineX - 95, mainY - roadW/2 - 8);
+            } else if (zipperPhase === 'ALLOWING_MAIN') {
+                // Show green prompt when letting 1 main car pass
+                ctx.fillStyle = '#10b981';
+                ctx.font = 'bold 12px Pretendard, sans-serif';
+                ctx.fillText('🟢 1:1 교대: 본류 차 1대 통과 중', stopLineX - 110, mainY - roadW/2 - 8);
+            }
+
+            // Text Labels
+            ctx.font = 'bold 13px Pretendard, sans-serif';
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText('본류 도로 (정체 구간)', 20, mainY - roadW/2 - 12);
+            ctx.fillText('합류 도로 (1:1 교대 지퍼합류)', 20, h * 0.88 + 24);
+        }
+
+        function drawUltrasonicSensor() {
+            const w = canvas.width;
+            const h = canvas.height;
+            const mainY = h * 0.42;
+            const mergePointX = w * 0.52;
+
+            const sensorX = mergePointX - 110;
+            const sensorY = mainY + 95;
+
+            ctx.save();
+            ctx.translate(sensorX, sensorY);
+
+            // Blue Sensor Module Box
+            ctx.fillStyle = '#1e3a8a';
+            ctx.strokeStyle = '#3b82f6';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(-18, -12, 36, 24, 4);
+            ctx.fill();
+            ctx.stroke();
+
+            // Sensor Transmitters
+            ctx.fillStyle = '#cbd5e1';
+            ctx.beginPath();
+            ctx.arc(-8, 0, 5, 0, Math.PI * 2);
+            ctx.arc(8, 0, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath();
+            ctx.arc(-8, 0, 2.5, 0, Math.PI * 2);
+            ctx.arc(8, 0, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+
+            // Status Label
+            ctx.fillStyle = '#60a5fa';
+            ctx.font = 'bold 11px sans-serif';
+            ctx.fillText('📡 초음파 센서', sensorX - 32, sensorY + 24);
+
+            if (isMergingCarWaiting) {
+                ctx.fillStyle = '#ef4444';
+                ctx.font = 'bold 11px sans-serif';
+                ctx.fillText('🔴 차량 감지됨!', sensorX - 35, sensorY - 18);
+            } else {
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '11px sans-serif';
+                ctx.fillText('⚪ 차 없음', sensorX - 22, sensorY - 18);
+            }
+        }
+
+        function drawServoMotor() {
+            const w = canvas.width;
+            const h = canvas.height;
+            const mainY = h * 0.42;
+            const roadW = 66;
+            const mergePointX = w * 0.52;
+
+            const pivotX = mergePointX - 70;
+            const pivotY = mainY + roadW/2 + 4;
+
+            // Servo Base Box
+            ctx.fillStyle = '#334155';
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(pivotX - 14, pivotY - 14, 28, 28, 6);
+            ctx.fill();
+            ctx.stroke();
+
+            // Center Shaft
+            ctx.fillStyle = '#f59e0b';
+            ctx.beginPath();
+            ctx.arc(pivotX, pivotY, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#f59e0b';
+            ctx.font = 'bold 11px sans-serif';
+            ctx.fillText('서보모터', pivotX - 22, pivotY + 26);
+
+            // 1초 정속 회전 계산 (60FPS 기준 프레임당 1.5°)
+            const angleSpeed = 1.5;
+            if (servoAngle < targetServoAngle) {
+                servoAngle = Math.min(targetServoAngle, servoAngle + angleSpeed);
+            } else if (servoAngle > targetServoAngle) {
+                servoAngle = Math.max(targetServoAngle, servoAngle - angleSpeed);
+            }
+
+            // CCW Rotation: 0° (Down: Merging blocked) -> 90° (Up: Main blocked)
+            const currentAngleRad = (Math.PI / 2) - (servoAngle / 90) * Math.PI;
+
+            ctx.save();
+            ctx.translate(pivotX, pivotY);
+
+            const armLength = roadW + 12;
+
+            // Rotation Indicator Arc
+            if (servoAngle > 5 && servoAngle < 85) {
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.6)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(0, 0, armLength * 0.45, -Math.PI/2, Math.PI/2, false);
+                ctx.stroke();
+
+                ctx.fillStyle = '#f59e0b';
+                ctx.beginPath();
+                ctx.moveTo(0, -armLength * 0.45 - 5);
+                ctx.lineTo(-6, -armLength * 0.45 + 5);
+                ctx.lineTo(6, -armLength * 0.45 + 5);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.font = '10px sans-serif';
+                ctx.fillText('🔄 1초 반시계 회전', 18, 0);
+            }
+
+            ctx.rotate(currentAngleRad);
+
+            // Barrier Arm
+            ctx.lineWidth = 8;
+            ctx.strokeStyle = (servoAngle > 45) ? '#ef4444' : '#f59e0b';
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(armLength, 0);
+            ctx.stroke();
+
+            // Stripes
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = '#ffffff';
+            ctx.setLineDash([8, 8]);
+            ctx.beginPath();
+            ctx.moveTo(4, 0);
+            ctx.lineTo(armLength - 4, 0);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.restore();
+
+            const stateDesc = servoAngle > 45 ? '90° (본류 차단중)' : '0° (합류구간 차단중)';
+            document.getElementById('servo-angle-val').innerText = `${Math.round(servoAngle)}° / ${stateDesc}`;
+        }
+
+        function updateSimulation() {
+            const w = canvas.width;
+            const h = canvas.height;
+            const mainY = h * 0.42;
+            const mergePointX = w * 0.52;
+
+            // 1. Continuous Main Road traffic flow
+            if (isRunning) {
+                mainCarSpawnTimer++;
+                if (mainCarSpawnTimer > 70) {
+                    mainCarSpawnTimer = 0;
+                    let canSpawn = true;
+                    if (mainCars.length > 0 && mainCars[0].x < 70) {
+                        canSpawn = false;
+                    }
+                    if (canSpawn) {
+                        const colors = ['#3b82f6', '#06b6d4', '#6366f1', '#8b5cf6', '#0284c7'];
+                        const randomColor = colors[Math.floor(Math.random() * colors.length)];
+                        mainCars.unshift(new Car(-40, mainY, 2.2, 'main', randomColor));
+                    }
+                }
+            }
+
+            // 2. Ultrasonic Sensor Queue Detection
+            const mergeStopX = mergePointX - 110;
+            let waitingCar = mergingCars.find(car => 
+                (car.state === 'waiting' || car.state === 'moving') && 
+                car.x >= mergeStopX - 35 && car.x <= mergeStopX + 35
+            );
+
+            if (waitingCar) {
+                isMergingCarWaiting = true;
+                const queueLength = mergingCars.filter(c => c.state !== 'passed').length;
+                document.getElementById('sensor-dist-val').innerText = `감지됨 (대기중 ${queueLength}대)`;
+                document.getElementById('sensor-dist-val').style.color = '#ef4444';
+            } else {
+                isMergingCarWaiting = false;
+                document.getElementById('sensor-dist-val').innerText = '대기 중 (차량 없음)';
+                document.getElementById('sensor-dist-val').style.color = '#60a5fa';
+            }
+
+            // 3. Strict 1:1 Alternating Zipper State Machine
+            // Cycles: 'IDLE' ➔ 'BLOCKING_MAIN' ➔ 'MERGING_ONE' ➔ 'RETURNING_BARRIER' ➔ 'ALLOWING_MAIN'
+            if (zipperPhase === 'IDLE') {
+                targetServoAngle = 0;
+                targetMainCar = null;
+                targetMergingCar = null;
+                setAlgorithmStep(1);
+
+                if (isMergingCarWaiting) {
+                    zipperPhase = 'BLOCKING_MAIN';
+                    targetServoAngle = 90; // Rotate servo to block main road
+                    setAlgorithmStep(2);
+                }
+            } 
+            else if (zipperPhase === 'BLOCKING_MAIN') {
+                targetServoAngle = 90;
+                setAlgorithmStep(3);
+
+                // Select the single front-most merging car for this turn
+                if (!targetMergingCar) {
+                    targetMergingCar = mergingCars.find(c => c.state === 'waiting' || c.state === 'moving');
+                }
+
+                // When barrier reaches 90° (blocking main road), allow ONLY that 1 merging car
+                if (servoAngle >= 85) {
+                    zipperPhase = 'MERGING_ONE';
+                    setAlgorithmStep(4);
+                }
+            } 
+            else if (zipperPhase === 'MERGING_ONE') {
+                // Fallback check for target merging car
+                if (!targetMergingCar) {
+                    targetMergingCar = mergingCars.find(c => c.state === 'waiting' || c.state === 'moving' || c.state === 'merging');
+                }
+
+                setAlgorithmStep(4);
+
+                // Wait until the SINGLE target merging car finishes merging into main lane
+                if (targetMergingCar && targetMergingCar.state === 'passed') {
+                    // Merging car 1 HAS PASSED!
+                    targetMergingCar = null;
+                    // Immediately rotate servo BACK to 0° (original state blocking merging lane)
+                    zipperPhase = 'RETURNING_BARRIER';
+                    targetServoAngle = 0; 
+                    setAlgorithmStep(5);
+                }
+            } 
+            else if (zipperPhase === 'RETURNING_BARRIER') {
+                targetServoAngle = 0;
+                setAlgorithmStep(5);
+
+                // When barrier returns to original position (0°), prepare to allow EXACTLY 1 main car to pass
+                if (servoAngle <= 5) {
+                    zipperPhase = 'ALLOWING_MAIN';
+                    
+                    // Identify the single front-most main car stopped at or near the stop line
+                    const mainStopX = mergePointX - 70;
+                    targetMainCar = null;
+                    for (let i = mainCars.length - 1; i >= 0; i--) {
+                        if (mainCars[i].x <= mainStopX + 30) {
+                            targetMainCar = mainCars[i];
+                            break;
+                        }
+                    }
+                    // Fallback if no stopped car yet: take front-most
+                    if (!targetMainCar && mainCars.length > 0) {
+                        targetMainCar = mainCars[mainCars.length - 1];
+                    }
+                }
+            } 
+            else if (zipperPhase === 'ALLOWING_MAIN') {
+                targetServoAngle = 0; // Keep merging lane blocked!
+                setAlgorithmStep(5);
+
+                // Check if targetMainCar has passed through the junction
+                if (!targetMainCar || targetMainCar.x > mergePointX + 50) {
+                    // MAIN CAR 1 HAS COMPLETED ITS PASSAGE!
+                    targetMainCar = null;
+
+                    if (isMergingCarWaiting) {
+                        // REPEAT ZIPPER CYCLE: Next merging car's turn!
+                        zipperPhase = 'BLOCKING_MAIN';
+                        targetServoAngle = 90;
+                        setAlgorithmStep(2);
+                    } else {
+                        // Queue empty, return to normal idle flow
+                        zipperPhase = 'IDLE';
+                        setAlgorithmStep(1);
+                    }
+                }
+            }
+
+            // 4. Update Main Road Cars Movement
+            const mainStopX = mergePointX - 70;
+
+            for (let i = mainCars.length - 1; i >= 0; i--) {
+                let car = mainCars[i];
+
+                let minAllowedX = Infinity;
+                if (i < mainCars.length - 1) {
+                    let carAhead = mainCars[i + 1];
+                    minAllowedX = carAhead.x - 52;
+                }
+
+                let barrierLimitX = Infinity;
+
+                // Stop logic: If main lane is blocked BY BARRIER OR BY 1:1 ALTERNATING RULE
+                if (zipperPhase === 'BLOCKING_MAIN' || zipperPhase === 'MERGING_ONE' || zipperPhase === 'RETURNING_BARRIER') {
+                    if (car.x <= mainStopX + 10) {
+                        barrierLimitX = mainStopX - car.width / 2;
+                    }
+                } else if (zipperPhase === 'ALLOWING_MAIN') {
+                    // ONLY targetMainCar is allowed to pass! All cars behind it must stop at mainStopX or behind targetMainCar
+                    if (car !== targetMainCar && car.x <= mainStopX + 10) {
+                        barrierLimitX = mainStopX - car.width / 2;
+                    }
+                }
+
+                let targetMaxX = Math.min(minAllowedX, barrierLimitX);
+
+                if (car.x + car.speed >= targetMaxX) {
+                    car.x = Math.min(car.x, targetMaxX);
+                    car.stopped = true;
+                } else {
+                    car.stopped = false;
+                    if (isRunning) {
+                        car.x += car.speed;
+                    }
+                }
+            }
+            mainCars = mainCars.filter(car => car.x < w + 60);
+
+            // 5. Update Merging Road Cars Movement
+            for (let i = 0; i < mergingCars.length; i++) {
+                let car = mergingCars[i];
+
+                let carAhead = null;
+                for (let j = i - 1; j >= 0; j--) {
+                    if (mergingCars[j].state !== 'passed') {
+                        carAhead = mergingCars[j];
+                        break;
+                    }
+                }
+
+                let maxAllowedX = Infinity;
+                if (carAhead) {
+                    maxAllowedX = carAhead.x - 52;
+                }
+
+                if (car.state === 'moving' && isRunning) {
+                    if (car.x < mergeStopX) {
+                        let nextX = car.x + car.speed * 1.1;
+                        if (nextX >= maxAllowedX) {
+                            car.x = Math.max(car.x, maxAllowedX);
+                            car.stopped = true;
+                        } else {
+                            car.x = nextX;
+                            car.y -= car.speed * 0.45;
+                            car.stopped = false;
+                        }
+                    } else {
+                        // Reached barrier line
+                        if (car === targetMergingCar && servoAngle > 60 && zipperPhase === 'MERGING_ONE') {
+                            car.state = 'merging';
+                            car.stopped = false;
+                        } else {
+                            car.state = 'waiting';
+                            car.stopped = true;
+                        }
+                    }
+                } else if (car.state === 'waiting' && isRunning) {
+                    if (car.x < maxAllowedX && car.x < mergeStopX) {
+                        car.x = Math.min(car.x + car.speed * 0.8, maxAllowedX);
+                        car.y -= car.speed * 0.35;
+                    }
+                    car.stopped = true;
+
+                    // ONLY targetMergingCar is allowed to start merging when barrier is open (>60°) & Phase is MERGING_ONE
+                    if (car === targetMergingCar && servoAngle > 60 && zipperPhase === 'MERGING_ONE') {
+                        car.state = 'merging';
+                        car.stopped = false;
+                    }
+                } else if (car.state === 'merging' && isRunning) {
+                    car.x += car.speed * 0.8;
+                    car.y -= car.speed * 0.32;
+
+                    if (car.y <= mainY) {
+                        car.y = mainY;
+                        car.state = 'passed';
+                        mergedCarCount++;
+                        document.getElementById('merged-count-val').innerText = `${mergedCarCount} 대`;
+                    }
+                } else if (car.state === 'passed' && isRunning) {
+                    car.x += car.speed * 1.2;
+                }
+            }
+
+            mergingCars = mergingCars.filter(car => car.x < w + 60);
+        }
+
+        function setAlgorithmStep(step) {
+            algorithmStep = step;
+
+            for (let i = 1; i <= 5; i++) {
+                const el = document.getElementById(`step-${i}`);
+                if (el) el.classList.remove('active');
+            }
+            for (let i = 1; i <= 9; i++) {
+                const el = document.getElementById(`code-line-${i}`);
+                if (el) el.classList.remove('highlight');
+            }
+
+            document.getElementById(`step-${step}`)?.classList.add('active');
+
+            const badge = document.getElementById('current-step-badge');
+            const statusText = document.getElementById('system-status-text');
+
+            switch(step) {
+                case 1:
+                    if (badge) badge.innerText = "1단계: 평시 대기중";
+                    if (statusText) statusText.innerText = "대기 상태 (본류 차 통행중)";
+                    document.getElementById('code-line-2')?.classList.add('highlight');
+                    document.getElementById('code-line-8')?.classList.add('highlight');
+                    break;
+                case 2:
+                    if (badge) badge.innerText = "2단계: 합류 차 정지 & 감지!";
+                    if (statusText) statusText.innerText = "합류 대기차 감지 ➔ 1:1 지퍼 제어 시퀀스 시작";
+                    document.getElementById('code-line-2')?.classList.add('highlight');
+                    document.getElementById('code-line-3')?.classList.add('highlight');
+                    break;
+                case 3:
+                    if (badge) badge.innerText = "3단계: 반시계 90° 회전 (1초) 🔄";
+                    if (statusText) statusText.innerText = "1초 반시계 회전 중 (본류 차단)...";
+                    document.getElementById('code-line-4')?.classList.add('highlight');
+                    break;
+                case 4:
+                    if (badge) badge.innerText = "4단계: 합류 차 1대 진입";
+                    if (statusText) statusText.innerText = "본류 차 정지 ➔ 합류 차 1대 진입 중!";
+                    document.getElementById('code-line-5')?.classList.add('highlight');
+                    break;
+                case 5:
+                    if (badge) badge.innerText = "5단계: 0° 복귀 ➔ 본류 차 1대 교대 통과 🔄";
+                    if (statusText) statusText.innerText = "1:1 교대 순서: 차단바 0° 복귀 완료 ➔ 본류 차 1대 통과 중!";
+                    document.getElementById('code-line-6')?.classList.add('highlight');
+                    document.getElementById('code-line-7')?.classList.add('highlight');
+                    break;
+            }
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            drawRoads();
+            drawUltrasonicSensor();
+            drawServoMotor();
+
+            // Draw Cars
+            mainCars.forEach(car => car.draw());
+            mergingCars.forEach(car => car.draw());
+
+            updateSimulation();
+
+            animationFrameId = requestAnimationFrame(render);
+        }
+
+        function triggerMergingCar() {
+            const h = canvas.height;
+            const colors = ['#f59e0b', '#ec4899', '#10b981', '#a855f7', '#f97316'];
+            const randomColor = colors[Math.floor(Math.random() * colors.length)];
+
+            const unpassedCars = mergingCars.filter(car => car.state !== 'passed');
+
+            let startX = -20;
+            let startY = h * 0.88;
+
+            if (unpassedCars.length > 0) {
+                const lastCar = unpassedCars[unpassedCars.length - 1];
+                if (lastCar.x < 120) {
+                    startX = lastCar.x - 55;
+                    startY = lastCar.y + (55 * 0.45 / 1.1);
+                }
+            }
+
+            mergingCars.push(new Car(startX, startY, 2.0, 'merge', randomColor));
+        }
+
+        function toggleAutoSim() {
+            const btn = document.getElementById('btn-toggle-auto');
+            isRunning = !isRunning;
+
+            if (isRunning) {
+                btn.innerText = '⏸ 일시정지';
+                btn.className = 'bg-amber-600 hover:bg-amber-700 text-white font-bold py-2.5 px-3 rounded-xl shadow transition text-xs';
+            } else {
+                btn.innerText = '▶ 본류 흐름 재개';
+                btn.className = 'bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-xl shadow transition text-xs';
+            }
+        }
+
+        function resetSim() {
+            isRunning = true;
+            initMainCars();
+            mergingCars = [];
+            servoAngle = 0;
+            targetServoAngle = 0;
+            mergedCarCount = 0;
+            isMergingCarWaiting = false;
+            zipperPhase = 'IDLE';
+            targetMainCar = null;
+            targetMergingCar = null;
+
+            document.getElementById('merged-count-val').innerText = '0 대';
+            const btn = document.getElementById('btn-toggle-auto');
+            btn.innerText = '▶ 본류 흐름 시작';
+            btn.className = 'bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-3 rounded-xl shadow transition text-xs';
+
+            setAlgorithmStep(1);
+        }
+
+        // Initialize On Load
+        window.onload = function() {
+            resizeCanvas();
+            initMainCars();
+            setAlgorithmStep(1);
+            render();
+        };
+    </script>
+</body>
+</html>
